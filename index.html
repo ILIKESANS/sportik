@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>sportik</title>
+<style>
+  :root{
+    --bg:#0f1724; --card:#0b1220; --muted:#94a3b8; --accent:#60a5fa;
+    --glass: rgba(255,255,255,0.03);
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  }
+  html,body{height:100%; margin:0; background:linear-gradient(180deg,var(--bg),#071124); color:#e6eef8;}
+  .app{max-width:1100px; margin:24px auto; display:flex; gap:18px; padding:18px;}
+  .player{
+    flex:2; background:var(--card); border-radius:12px; padding:14px; box-shadow:0 6px 20px rgba(2,6,23,0.6);
+    display:flex; flex-direction:column; gap:12px;
+  }
+  .video-wrap{background:var(--glass); border-radius:8px; overflow:hidden; position:relative; min-height:280px; display:flex; align-items:center; justify-content:center;}
+  video{width:100%; height:auto; display:block; background:#000;}
+  .controls{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
+  .btn{background:transparent; border:1px solid rgba(255,255,255,0.06); padding:8px 10px; border-radius:8px; color:var(--muted); cursor:pointer;}
+  .btn:hover{border-color:var(--accent); color:var(--accent);}
+  .big{font-size:1.05rem; padding:10px 14px;}
+  .progress{width:100%; display:flex; gap:8px; align-items:center;}
+  input[type="range"]{width:100%;}
+  .meta{display:flex; justify-content:space-between; gap:12px; align-items:center; color:var(--muted); font-size:0.95rem;}
+  .sidebar{flex:1; background:var(--card); border-radius:12px; padding:12px; min-width:260px; display:flex; flex-direction:column; gap:12px;}
+  .playlist{overflow:auto; max-height:540px; padding:6px; display:flex; flex-direction:column; gap:8px;}
+  .track{padding:8px; border-radius:8px; background: rgba(255,255,255,0.02); display:flex; justify-content:space-between; align-items:center;}
+  .track.active{outline:2px solid rgba(96,165,250,0.16); background:linear-gradient(90deg, rgba(96,165,250,0.05), transparent);}
+  .dropzone{border:2px dashed rgba(255,255,255,0.03); padding:10px; border-radius:8px; text-align:center; color:var(--muted);}
+  label.file-btn{display:inline-block; cursor:pointer; padding:8px 10px; border-radius:8px; background:transparent; border:1px solid rgba(255,255,255,0.04);}
+  .small{font-size:0.85rem;}
+  @media (max-width:900px){
+    .app{flex-direction:column; padding:12px;}
+    .sidebar{order:2;}
+  }
+</style>
+</head>
+<body>
+<div class="app" role="application" aria-label="Mini Video Platform">
+  <section class="player" aria-label="Video player">
+    <div class="video-wrap" id="videoWrap">
+      <video id="video" controls crossorigin="anonymous" playsinline preload="metadata" aria-label="Main video player">
+        <!-- sources are added dynamically -->
+      </video>
+    </div>
+
+    <div class="controls" id="controls">
+      <button class="btn big" id="playBtn" aria-label="Play">►</button>
+      <button class="btn" id="prevBtn" title="Previous">⏮</button>
+      <button class="btn" id="nextBtn" title="Next">⏭</button>
+
+      <div class="progress" style="flex:1;">
+        <span id="timeCurrent" class="small">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek" />
+        <span id="timeTotal" class="small">0:00</span>
+      </div>
+
+      <select id="speed" class="btn small" title="Playback speed" aria-label="Playback speed">
+        <option>0.5</option>
+        <option>0.75</option>
+        <option selected>1</option>
+        <option>1.25</option>
+        <option>1.5</option>
+        <option>2</option>
+      </select>
+
+      <button class="btn" id="pipBtn" title="Picture in picture" aria-label="Picture in picture">🗔</button>
+      <button class="btn" id="fsBtn" title="Toggle fullscreen" aria-label="Fullscreen">⛶</button>
+
+      <input type="file" id="fileInput" accept="video/*" multiple style="display:none" />
+      <label for="fileInput" class="file-btn small" title="Add local files">Add files</label>
+
+      <input type="file" id="subInput" accept=".vtt" style="display:none" />
+      <label for="subInput" class="file-btn small" title="Load captions">Add captions</label>
+    </div>
+
+    <div class="meta">
+      <div class="small" id="nowPlaying">No item</div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button class="btn small" id="addUrlBtn">Add URL</button>
+        <button class="btn small" id="clearBtn">Clear playlist</button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="sidebar" aria-label="Playlist & tools">
+    <div class="dropzone" id="dropzone">Drag & drop video files here</div>
+    <div class="playlist" id="playlist"></div>
+    <div class="small">Tip: use <strong>Space</strong> to play/pause, arrow keys to seek/volume.</div>
+  </aside>
+</div>
+
+<script>
+/* Mini Video Platform — JS logic
+   Features:
+   - playlist stored in localStorage
+   - drag & drop, file input, add by URL
+   - cue .vtt subtitles for current item
+   - basic controls and keyboard shortcuts
+*/
+
+const video = document.getElementById('video');
+const playBtn = document.getElementById('playBtn');
+const seek = document.getElementById('seek');
+const timeCurrent = document.getElementById('timeCurrent');
+const timeTotal = document.getElementById('timeTotal');
+const speed = document.getElementById('speed');
+const pipBtn = document.getElementById('pipBtn');
+const fsBtn = document.getElementById('fsBtn');
+const fileInput = document.getElementById('fileInput');
+const subInput = document.getElementById('subInput');
+const playlistEl = document.getElementById('playlist');
+const addUrlBtn = document.getElementById('addUrlBtn');
+const clearBtn = document.getElementById('clearBtn');
+const prevBtn = document.getElementById('prevBtn');
+const nextBtn = document.getElementById('nextBtn');
+const nowPlaying = document.getElementById('nowPlaying');
+const dropzone = document.getElementById('dropzone');
+
+let playlist = []; // entries: {id, title, src, type:'file'|'url', subtitleSrc?}
+let currentIndex = 0;
+const STORAGE_KEY = 'mini_video_platform_playlist_v1';
+
+/* --- Utilities --- */
+function formatTime(s){
+  if (isNaN(s)) return '0:00';
+  const h = Math.floor(s/3600);
+  const m = Math.floor((s%3600)/60);
+  const sec = Math.floor(s%60).toString().padStart(2,'0');
+  return h>0 ? `${h}:${m.toString().padStart(2,'0')}:${sec}` : `${m}:${sec}`;
+}
+
+function savePlaylist(){
+  // we can't store File objects; for local files we use object URLs (temporary). We'll store metadata only.
+  const reduced = playlist.map(item => ({id:item.id, title:item.title, src:item.src, type:item.type, subtitleSrc:item.subtitleSrc || null}));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(reduced));
+}
+
+function loadPlaylistFromStorage(){
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if(!raw) return;
+  try{
+    const arr = JSON.parse(raw);
+    playlist = arr.map(item => ({...item}));
+    renderPlaylist();
+  }catch(e){
+    console.warn('Failed to parse playlist', e);
+  }
+}
+
+/* --- Playlist management --- */
+function addEntry({title, src, type='url', subtitleSrc=null}){
+  const id = 't_' + Math.random().toString(36).slice(2,9);
+  playlist.push({id, title, src, type, subtitleSrc});
+  renderPlaylist();
+  savePlaylist();
+  if(playlist.length===1) loadIndex(0);
+}
+
+function addLocalFiles(files){
+  for(const f of files){
+    const blobUrl = URL.createObjectURL(f);
+    addEntry({title: f.name, src: blobUrl, type:'file'});
+  }
+}
+
+function renderPlaylist(){
+  playlistEl.innerHTML = '';
+  playlist.forEach((item, i) => {
+    const el = document.createElement('div');
+    el.className = 'track' + (i===currentIndex ? ' active' : '');
+    el.dataset.index = i;
+    el.innerHTML = `
+      <div style="max-width:70%"><strong class="small">${escapeHtml(item.title)}</strong><div class="small" style="color:var(--muted)">${item.type}</div></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn small" data-action="play" title="Play">▶</button>
+        <button class="btn small" data-action="remove" title="Remove">✕</button>
+      </div>`;
+    playlistEl.appendChild(el);
+  });
+}
+
+/* XSS-safe text */
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function removeIndex(i){
+  if(i<0||i>=playlist.length) return;
+  const removed = playlist.splice(i,1)[0];
+  // revoke object URLs for local files
+  if(removed.type==='file') try{ URL.revokeObjectURL(removed.src); }catch(e){}
+  if(i < currentIndex) currentIndex--;
+  if(i===currentIndex){
+    if(playlist.length>0) loadIndex(Math.min(currentIndex, playlist.length-1));
+    else { stopAndClear(); }
+  } else {
+    renderPlaylist();
+    savePlaylist();
+  }
+}
+
+function stopAndClear(){
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  nowPlaying.textContent = 'No item';
+  renderPlaylist();
+  savePlaylist();
+}
+
+/* --- Load & playback --- */
+function loadIndex(i){
+  if(i<0 || i>=playlist.length) return;
+  currentIndex = i;
+  const item = playlist[i];
+  video.pause();
+  video.src = item.src;
+  video.load();
+  nowPlaying.textContent = item.title;
+  renderPlaylist();
+  savePlaylist();
+  // load subtitles if present
+  updateSubtitles(item.subtitleSrc || null);
+  video.play().catch(()=>{ /* autoplay may be blocked — user can press play */ });
+}
+
+function updateSubtitles(src){
+  // remove existing textTracks / <track> tags
+  const existing = video.querySelectorAll('track');
+  existing.forEach(t => t.remove());
+  if(!src) return;
+  const t = document.createElement('track');
+  t.kind = "subtitles";
+  t.label = "Subtitles";
+  t.srclang = "en";
+  t.src = src;
+  t.default = true;
+  video.appendChild(t);
+}
+
+/* --- Events & controls --- */
+playBtn.addEventListener('click', () => {
+  if(video.paused) { video.play(); } else { video.pause(); }
+});
+video.addEventListener('play', ()=> playBtn.textContent = '❚❚');
+video.addEventListener('pause', ()=> playBtn.textContent = '►');
+
+video.addEventListener('loadedmetadata', ()=>{
+  timeTotal.textContent = formatTime(video.duration);
+  seek.max = Math.max(1000, Math.floor(video.duration*1000));
+  updateSeek();
+});
+
+video.addEventListener('timeupdate', updateSeek);
+function updateSeek(){
+  seek.value = Math.floor(video.currentTime * 1000);
+  timeCurrent.textContent = formatTime(video.currentTime);
+}
+
+seek.addEventListener('input', ()=>{
+  video.currentTime = seek.value / 1000;
+});
+
+speed.addEventListener('change', ()=> video.playbackRate = parseFloat(speed.value));
+
+pipBtn.addEventListener('click', async ()=>{
+  if(document.pictureInPictureElement) await document.exitPictureInPicture();
+  else {
+    try{ await video.requestPictureInPicture(); } catch(e){ console.warn('PiP failed', e); }
+  }
+});
+
+fsBtn.addEventListener('click', ()=>{
+  if(!document.fullscreenElement) document.documentElement.requestFullscreen();
+  else document.exitFullscreen();
+});
+
+addUrlBtn.addEventListener('click', ()=>{
+  const url = prompt('Enter direct video URL (mp4, webm, etc.)');
+  if(url) addEntry({title: url.split('/').pop() || url, src: url, type:'url'});
+});
+
+fileInput.addEventListener('change', (e)=> {
+  if(e.target.files.length) addLocalFiles(e.target.files);
+  e.target.value = '';
+});
+
+subInput.addEventListener('change', (e)=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  const vttUrl = URL.createObjectURL(file);
+  // attach as subtitle to current item (if any), else just load as ad-hoc track
+  if(playlist[currentIndex]) {
+    playlist[currentIndex].subtitleSrc = vttUrl;
+    updateSubtitles(vttUrl);
+    savePlaylist();
+    renderPlaylist();
+  } else {
+    updateSubtitles(vttUrl);
+  }
+  e.target.value = '';
+});
+
+clearBtn.addEventListener('click', ()=>{
+  if(confirm('Clear the playlist?')) {
+    // revoke blob urls for file entries
+    playlist.forEach(it => { if(it.type==='file'){ try{ URL.revokeObjectURL(it.src); }catch(e){} } });
+    playlist = []; currentIndex = 0;
+    savePlaylist(); renderPlaylist(); stopAndClear();
+  }
+});
+
+prevBtn.addEventListener('click', ()=> {
+  if(playlist.length===0) return;
+  const prev = (currentIndex - 1 + playlist.length) % playlist.length;
+  loadIndex(prev);
+});
+nextBtn.addEventListener('click', ()=> {
+  if(playlist.length===0) return;
+  const nxt = (currentIndex + 1) % playlist.length;
+  loadIndex(nxt);
+});
+
+video.addEventListener('ended', ()=> {
+  // auto-next
+  if(playlist.length>1){
+    const nxt = (currentIndex + 1) % playlist.length;
+    loadIndex(nxt);
+  }
+});
+
+/* Handle clicks on playlist (event delegation) */
+playlistEl.addEventListener('click', (e)=>{
+  const track = e.target.closest('.track');
+  if(!track) return;
+  const index = Number(track.dataset.index);
+  const action = e.target.dataset.action;
+  if(action === 'play') loadIndex(index);
+  else if(action === 'remove') removeIndex(index);
+  else loadIndex(index);
+});
+
+/* Drag & drop */
+['dragenter','dragover'].forEach(ev => {
+  dropzone.addEventListener(ev, (e)=>{ e.preventDefault(); dropzone.style.borderColor = 'var(--accent)'; });
+});
+['dragleave','drop'].forEach(ev => {
+  dropzone.addEventListener(ev, (e)=>{ e.preventDefault(); dropzone.style.borderColor = ''; });
+});
+dropzone.addEventListener('drop', (e)=>{
+  const files = Array.from(e.dataTransfer.files).filter(f=>f.type.startsWith('video/'));
+  if(files.length===0) return alert('No video files detected.');
+  addLocalFiles(files);
+});
+
+/* Keyboard shortcuts */
+document.addEventListener('keydown', (e)=>{
+  if(e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if(e.code === 'Space'){ e.preventDefault(); if(video.paused) video.play(); else video.pause(); }
+  if(e.key === 'ArrowRight'){ video.currentTime = Math.min(video.duration || 0, video.currentTime + 5); }
+  if(e.key === 'ArrowLeft'){ video.currentTime = Math.max(0, video.currentTime - 5); }
+  if(e.key === 'ArrowUp'){ video.volume = Math.min(1, (video.volume || 0.5) + 0.05); }
+  if(e.key === 'ArrowDown'){ video.volume = Math.max(0, (video.volume || 0.5) - 0.05); }
+});
+
+/* Load persisted playlist on start */
+loadPlaylistFromStorage();
+
+/* If storage had items, auto-load the first (or currentIndex) */
+if(playlist.length > 0){
+  // ensure currentIndex valid
+  currentIndex = Math.min(currentIndex, playlist.length-1);
+  loadIndex(currentIndex);
+}
+
+/* Accessibility: announce track focus (basic) */
+playlistEl.addEventListener('focusin', (e)=> {
+  const t = e.target.closest('.track');
+  if(t) t.classList.add('focused');
+});
+playlistEl.addEventListener('focusout', (e)=> {
+  const t = e.target.closest('.track');
+  if(t) t.classList.remove('focused');
+});
+
+</script>
+</body>
+</html>
+const embedFrame = document.getElementById('embedFrame');
